@@ -38,4 +38,15 @@ RUN curl -fsSL \
     dpkg -i /tmp/session-manager-plugin.deb && \
     rm -f /tmp/session-manager-plugin.deb
 
+ARG AWS_SIGNING_HELPER_VERSION=1.8.6
+ARG AWS_SIGNING_HELPER_SHA256=3553fdc515e5682541a9ebdd37031ec7f461169aa13ccbb6fbd5b7259644113d
+
+RUN curl -fsSL --retry 3 \
+    "https://rolesanywhere.amazonaws.com/releases/${AWS_SIGNING_HELPER_VERSION}/X86_64/Linux/Amzn2023/aws_signing_helper" \
+    -o /tmp/aws_signing_helper && \
+    echo "${AWS_SIGNING_HELPER_SHA256}  /tmp/aws_signing_helper" | sha256sum -c - && \
+    install -m 0755 /tmp/aws_signing_helper /usr/local/bin/aws_signing_helper && \
+    rm -f /tmp/aws_signing_helper && \
+    aws_signing_helper version
+
 USER jenkins
