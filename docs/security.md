@@ -73,6 +73,27 @@ The AWS Nginx configuration serves TLS 1.2/1.3 on public TCP 443. Its HTTP
 listener is bound to host loopback and exposes only the readiness path; other
 HTTP paths return `404`.
 
+### Metrics Endpoint Protection
+
+The application exposes a Prometheus-compatible `/metrics` endpoint
+for internal monitoring.
+
+- Nginx returns HTTP 404 for `/metrics` and paths under `/metrics/`.
+- Both local HTTP and AWS HTTPS proxy configurations include this restriction.
+- FastAPI does not publish its application port directly on the host.
+- The metrics endpoint is excluded from the OpenAPI schema.
+- Dynamic resource identifiers are normalized into route templates.
+- Unknown routes are grouped to limit metric cardinality.
+- Application metrics do not use JWTs, passwords, email addresses,
+  or individual resource identifiers as labels.
+
+The metrics endpoint does not implement its own authentication.
+Its protection relies on the reverse proxy configuration and Docker
+network boundaries.
+
+Future monitoring services must access metrics through private
+network connections without exposing administrative interfaces publicly.
+
 ## Deployment Secret Management
 
 Local development still uses an ignored `.env` file created from
@@ -376,7 +397,8 @@ and one isolated restore. See
 5. Move Terraform state to an encrypted remote backend with locking.
 6. Bring remaining manual IAM permissions under reviewed code.
 7. Schedule backups, define local cleanup and automate isolated restore drills.
-8. Add centralized logs, metrics, dashboards, and alerts.
+8. Add centralized metric collection, logs, dashboards, and alerts
+   while maintaining private monitoring interfaces.
 9. Add automated dependency, container, deployment, and security checks.
 10. Add image signing, provenance, and promotion controls.
 11. Rehearse Jenkins certificate replacement and review per-certificate

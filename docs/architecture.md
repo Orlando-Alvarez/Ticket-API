@@ -81,6 +81,55 @@ definitions. The endpoint summary in the main README is intentionally brief;
 the deployed [Swagger UI](https://api.orlandoalvarez.dev/docs) is the detailed
 interactive API reference.
 
+## Application Metrics Instrumentation
+
+FastAPI is instrumented using `prometheus-fastapi-instrumentator`
+and `prometheus-client`.
+
+The instrumentation is configured in `app/core/metrics.py` and
+initialized by the application factory in `app/main.py`.
+
+```mermaid
+flowchart LR
+    Client --> Nginx
+    Nginx --> FastAPI
+    FastAPI --> Middleware[HTTP Instrumentation]
+    Middleware --> Registry[CollectorRegistry]
+    Registry --> Metrics["GET /metrics"]
+    Prometheus[Planned Prometheus Server] -->|Scrape| Metrics
+    Grafana[Planned Grafana] -->|Query| Prometheus
+```
+
+### Instrumentation Design
+
+- Each FastAPI application instance uses an independent
+  `CollectorRegistry`.
+- HTTP response status codes are grouped by category.
+- Dynamic routes use route templates instead of individual resource IDs.
+- Unknown routes are grouped under the `none` handler.
+- Metrics, Swagger, ReDoc, and OpenAPI requests are excluded.
+- Liveness and readiness requests remain instrumented.
+- The metrics endpoint is excluded from the OpenAPI schema.
+
+### Available Metrics
+
+| Metric | Type | Purpose |
+| --- | --- | --- |
+| `http_requests_total` | Counter | HTTP traffic and response status categories |
+| `http_request_duration_seconds` | Histogram | Request latency by route and method |
+| `http_request_duration_highr_seconds` | Histogram | Higher-resolution global request latency |
+| `http_request_size_bytes` | Summary | Request content length |
+| `http_response_size_bytes` | Summary | Response content length |
+
+Metrics are stored in application memory and reset when the application
+process restarts.
+
+The current instrumentation is intended for the existing single-process
+application architecture. Multi-worker metric aggregation requires
+additional configuration.
+
+Prometheus and Grafana are planned as separate monitoring services.
+
 ## Authentication and Authorization Flow
 
 1. Public registration creates an active `requester`, regardless of privileged
@@ -339,7 +388,7 @@ Planned work includes:
 - Automated clean-host certificate bootstrap
 - Automated PostgreSQL and JWT secret rotation
 - Build-once artifact promotion and release-aligned deployment configuration
-- Centralized metrics, logs, dashboards, and alerts
+- Centralized metric collection, dashboards, logs, and alerts
 - A rehearsed Jenkins certificate replacement and future PKI automation
 - Remote Terraform state and locking
 - Scheduled backups, recurring restore drills, and measured recovery objectives
