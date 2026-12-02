@@ -5,13 +5,33 @@ resource "aws_iam_role" "jenkins_deployer" {
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
+
     Statement = [
       {
+        Sid    = "AllowJenkinsRolesAnywhere"
         Effect = "Allow"
+
         Principal = {
-          AWS = "arn:aws:iam::891920435362:user/ticketapi-dev"
+          Service = "rolesanywhere.amazonaws.com"
         }
-        Action = "sts:AssumeRole"
+
+        Action = [
+          "sts:AssumeRole",
+          "sts:TagSession",
+          "sts:SetSourceIdentity"
+        ]
+
+        Condition = {
+          ArnEquals = {
+            "aws:SourceArn" = aws_rolesanywhere_trust_anchor.jenkins.arn
+          }
+
+          StringEquals = {
+            "aws:SourceAccount"               = data.aws_caller_identity.current.account_id
+            "aws:PrincipalTag/x509Subject/CN" = "ticket-api-jenkins-agent"
+            "aws:PrincipalTag/x509Issuer/CN"  = "TicketAPI-Root-CA"
+          }
+        }
       }
     ]
   })
