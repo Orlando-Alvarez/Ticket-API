@@ -47,6 +47,39 @@ in-memory SQLite database. Covered behavior includes:
 
 No test coverage percentage is published.
 
+### Application Metrics Tests
+
+```bash
+python -m pytest tests/test_metrics.py -v
+```
+
+The metrics test suite covers:
+
+- Prometheus-compatible endpoint availability.
+- Successful HTTP request counters.
+- Request duration histogram observations.
+- Grouping of unknown routes.
+- Dynamic route cardinality control.
+- Exclusion of metrics and documentation endpoints.
+- Recording unexpected internal server errors.
+- Collector registry isolation between application instances.
+- Exclusion of the metrics endpoint from OpenAPI.
+
+Nine automated metrics tests passed during local validation.
+
+Additional manual validation included:
+
+- Docker image builds with the new runtime dependencies.
+- Internal metric access through the Docker bridge network.
+- Successful liveness and readiness requests through Nginx.
+- HTTP 404 responses for externally proxied metrics requests.
+- Local HTTPS validation using the AWS Nginx configuration
+  with a temporary self-signed certificate.
+- PostgreSQL integration tests using an isolated disposable database.
+
+Production HTTPS behavior and monitoring deployment remain subject
+to post-deployment validation.
+
 ### Windows Temporary-Directory Workaround
 
 If Pytest cannot access its shared Windows temporary directory, use a unique

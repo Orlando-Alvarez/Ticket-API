@@ -26,6 +26,10 @@ Systems Manager.
 - Deployment failure diagnostics capture the observed EC2 state for the
   operator. Infrastructure and deployment use Terraform and Ansible,
   respectively, with SSM in place of public SSH.
+- FastAPI exposes internal Prometheus-compatible HTTP metrics, including
+  request counters, latency histograms, and request and response sizes.
+  Route normalization controls metric cardinality, while Nginx blocks
+  external access to the metrics endpoint.
 
 ## Implementation Status
 
@@ -38,7 +42,9 @@ Systems Manager.
 | Recovery diagnostics and shared locking | Implemented and exercised in operator-reported failure simulations and concurrent-job tests |
 | Jenkins workload identity | IAM Roles Anywhere implemented. End-to-end deployment reported by the operator |
 | Scheduled credential health | Implemented. Normal and simulated threshold outcomes reported by the operator |
-| Application and infrastructure observability, scheduled database backups | Planned |
+| Application HTTP instrumentation | Implemented and validated locally with automated tests and Docker |
+| Prometheus, Grafana, infrastructure monitoring, and centralized logging | Planned |
+| Scheduled database backups | Planned |
 
 See [Testing and Validation](docs/testing.md#operator-verified-delivery-evidence)
 for historical results and the scope of the Roles Anywhere tests.
@@ -175,8 +181,8 @@ the setup, CI commands, and operational test evidence.
 
 ## Roadmap
 
-1. Start observability locally with Prometheus-compatible FastAPI HTTP
-   metrics, Prometheus, Grafana, and reproducible application dashboards.
+1. Deploy Prometheus and Grafana locally to collect the existing FastAPI
+   HTTP metrics and build reproducible application dashboards.
 2. Evaluate Node Exporter, PostgreSQL metrics, Blackbox Exporter, Alertmanager
    with one notification channel, and centralized logs through Loki and
    Grafana Alloy. Size CPU, memory, and disk before extending Compose,
