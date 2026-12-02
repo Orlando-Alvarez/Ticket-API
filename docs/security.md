@@ -161,7 +161,7 @@ The tokens should be scoped to the required Cloudflare zone and DNS actions.
 | `ticketapi-tf` | Assumes the Terraform deployer role |
 | `ticketapi-dev` | Starts SSM sessions and accesses the Ansible transfer bucket |
 | GitHub ECR publisher role | Accepts short-lived OIDC sessions only from this repository's `main` branch and pushes to its ECR repository |
-| Jenkins deployment role | Uses an STS role session for ECR metadata, scoped SSM sessions, and temporary Ansible transfer objects |
+| Jenkins deployment role | Uses temporary IAM Roles Anywhere sessions for ECR metadata, scoped SSM sessions, and temporary Ansible transfer objects |
 | Authorized publisher profile | Supports the verified manual ECR publication fallback |
 | EC2 instance role | Registers with SSM, pulls from ECR, decrypts the four deployment secrets, and reads and uploads PostgreSQL backup objects |
 
@@ -194,15 +194,18 @@ the reproducibility limitation and hardening direction.
 
 ### Jenkins Execution Identity
 
-The `ticketapi-jenkins` profile uses temporary credentials from an interactive
-development IAM user session as its source identity. The trust policy in
-[`iam_jenkins.tf`](../terraform/iam_jenkins.tf) allows that specific IAM user
-to use `sts:AssumeRole` for `ticket-api-dev-jenkins-deployer`. The resulting
-role session is a separate identity. The role's inline policy grants
-`ecr:DescribeImages` and `ecr:ListImages` on the Ticket-API repository.
-A separate inline policy scopes SSM session start to the configured EC2
-instance and shell document. It grants session and data-channel operations
-subject to its conditions, plus scoped access to the Ansible transfer bucket.
+The Jenkins machine identity uses an X.509 client certificate and private
+key. With `ticketapi-jenkins`, AWS CLI and Boto3 request temporary sessions
+using `credential_process` and `aws_signing_helper`. The trust policy
+allows IAM Roles Anywhere for the configured trust anchor, source account,
+and X.509 subject and issuer common names. The former direct trust for the
+development IAM user has been removed. The operator's personal profile
+remains a separate identity for authorized WSL or Terraform work.
+
+The deployment role's policies grant ECR metadata reads, SSM session start
+on the configured EC2 instance and shell document, scoped session and
+data-channel operations, and access to temporary objects in the Ansible
+transfer bucket. See the [role and trust details](aws-infrastructure.md#iam-roles-anywhere-for-jenkins).
 
 `TicketAPI-Jenkins-PermissionsBoundary` is an existing managed policy
 referenced by Terraform. It limits the permissions the role's identity
@@ -211,19 +214,19 @@ still depends on trust and applicable authorization, and effective access
 also depends on other relevant policies and explicit denies.
 [AWS IAM permissions boundary evaluation](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html)
 
-The interactive session can expire and interrupt a build. Processes in the
-agent may still be able to read the source credentials available in the
-container. The assumed role's boundary applies to that role, so source
-credentials retain their own permissions. Keep this agent restricted to
-trusted jobs and exclude untrusted public pull request code. Keep AWS access
-keys, tokens, and AWS configuration with credentials out of Dockerfiles,
-`Jenkinsfile`, `Jenkinsfile.rollback`, images, and Git.
+The agent can request fresh temporary credentials while the certificate
+and trust remain valid. The key is a secret even without permanent AWS
+access keys. Read-only mounts prevent writes through the mount. A process
+that can read the key can copy it. Restrict the agent to trusted SCM and
+jobs, and treat host and Docker access as part of the trust boundary.
+Keep the CA private key off the agent. Keep agent secrets, keys, and
+private configuration out of Git, images, and logs.
 
-IAM Roles Anywhere is a candidate for renewable workload credentials.
-The agent currently has no `aws_signing_helper`, and the workflows still
-rely on interactive source credentials. Treat certificate and trust-anchor
-lifecycle, agent isolation, and scoped permissions as design requirements
-for a non-interactive identity.
+The scheduled health job checks certificate readability and expiry, the
+Boto3 provider, STS identity, and ECR access. Results are visible in Jenkins.
+External expiry notifications, automatic renewal and a Roles Anywhere CRL
+remain unimplemented. See [certificate maintenance](jenkins.md#certificate-maintenance)
+for the operator procedure and the limits of disabling trust resources.
 
 ### Approval and SCM Access
 
@@ -376,5 +379,6 @@ and one isolated restore. See
 8. Add centralized logs, metrics, dashboards, and alerts.
 9. Add automated dependency, container, deployment, and security checks.
 10. Add image signing, provenance, and promotion controls.
-11. Replace Jenkins lab authentication with a scoped, renewable workload identity.
+11. Rehearse Jenkins certificate replacement and review per-certificate
+    revocation and external expiry notification options.
 

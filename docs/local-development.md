@@ -12,6 +12,10 @@ development. It does not describe the AWS deployment workflow.
 - Docker Compose v2.24.4 or later for configurations that use `!override`
 - Python 3.11 or later for direct host development
 
+Local Compose, FastAPI, and tests run without a Jenkins agent, a private CA,
+or IAM Roles Anywhere. Use AWS credentials only for the cloud operations
+described in the [deployment runbook](deployment.md).
+
 ## Clone and Configure
 
 ```bash

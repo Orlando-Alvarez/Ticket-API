@@ -53,9 +53,10 @@ GitHub Actions defaults to `contents: read`. The publication job alone adds
 `id-token: write`. AWS trust requires the GitHub OIDC provider, the
 `sts.amazonaws.com` audience, and the exact repository subject for `main`.
 The publisher can authenticate to ECR, with upload operations limited to
-`ticket-api`. Jenkins uses a separate STS role based on the temporary
-`ticketapi-jenkins` profile. The EC2 runtime pulls images with its instance
-role. See [Security](security.md#aws-identity-separation).
+`ticket-api`. Jenkins uses `ticketapi-jenkins` and an X.509 credential process
+to obtain temporary AWS sessions from IAM Roles Anywhere. EC2 uses its
+separate instance profile to pull images, read deployment secrets, and
+upload backups. See [Security](security.md#aws-identity-separation).
 
 The [ECR lifecycle rule](../terraform/ecr.tf) expires untagged images 90 days
 after push. This rule does not count or expire tagged releases. Always check
@@ -74,12 +75,17 @@ through Ansible. Jenkins consumes ECR images without a Docker build.
 and `ROLLBACK_SHA`. The job checks ancestry, selected file differences,
 and the currently deployed digest. After approval and backup it checks the
 current digest again, applies the target digest and verifies it. The
-[rollback runbook](jenkins.md#controlled-rollback) describes the safety gate
-and the shell issue observed in the current source.
+[rollback runbook](jenkins.md#controlled-rollback) describes the safety
+gates and the scope of the Roles Anywhere validation.
 
 Both jobs use `disableConcurrentBuilds()` and share the
 `ticket-api-ec2-deployment` lock. The lock coordinates builds on the same
 controller. Authorized WSL operations must be coordinated separately.
+
+The scheduled [Credentials Health job](jenkins.md#credentials-health-pipeline)
+checks certificate lifetime, the Boto3 provider, STS identity, and ECR
+connectivity. It runs independently of the two release jobs and reports
+through Jenkins build results.
 
 The deployment failure handler skips diagnostics before the modifying phase.
 After that phase begins, it attempts to inspect EC2 and archive the result

@@ -106,6 +106,10 @@ every five minutes after the previous activation.
 
 ## Certificate and Renewal Flow
 
+Let's Encrypt issues the public TLS certificate served by Nginx. The private
+CA used for [Jenkins workload authentication](jenkins.md#certificate-and-credential-configuration)
+issues a separate client certificate for IAM Roles Anywhere.
+
 Certbot runs in `/opt/ticket-api/.venv-certbot` and uses the Cloudflare DNS
 plugin. DNS-01 creates a temporary TXT record, so public port 80 is not needed.
 

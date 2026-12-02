@@ -45,7 +45,9 @@ has successfully assumed the role and published an image on `main`.
 | ECR lifecycle | Expires untagged images 90 days after push. Tagged images are outside this rule |
 | GitHub OIDC provider | Trusts tokens issued by GitHub Actions for the AWS STS audience |
 | GitHub ECR publisher role | Trusts only this repository's `main` branch and can push only to the Ticket-API ECR repository |
-| Jenkins deployment role | Trusts one development IAM user, references an external permissions boundary, and has scoped ECR, SSM and transfer-bucket policies |
+| Jenkins deployment role | Trusts IAM Roles Anywhere with source and certificate restrictions, references an external permissions boundary, and has scoped ECR, SSM and transfer-bucket policies |
+| Roles Anywhere trust anchor | Enabled privately managed CA certificate bundle supplied as a Terraform input |
+| Roles Anywhere profile | Enabled for the Jenkins role, with a configured session duration of 3,600 seconds |
 | Amazon S3 transfer bucket | Private Ansible transfers, SSE-S3 encryption, one-day object expiration |
 | Amazon S3 backup bucket | Private, versioned PostgreSQL archives, SSE-S3 encryption, retention rules and Terraform destruction guard |
 
@@ -151,13 +153,28 @@ shows successful OIDC authentication, ECR login, and image push. See
 [CI/CD and Image Delivery](ci-cd.md) for the job dependencies and artifact
 handoff.
 
-## Jenkins Deployment Role
+## IAM Roles Anywhere for Jenkins
 
 [`iam_jenkins.tf`](../terraform/iam_jenkins.tf) declares
 `aws_iam_role.jenkins_deployer` (`ticket-api-dev-jenkins-deployer` with the
 default variables) and `aws_iam_role_policy.jenkins_ecr_read`. The trust policy
-allows `sts:AssumeRole` from a single development IAM user. The inline policy
-grants `ecr:DescribeImages` and `ecr:ListImages` on the Ticket-API ECR repository.
+allows `rolesanywhere.amazonaws.com` to perform `sts:AssumeRole`,
+`sts:TagSession`, and `sts:SetSourceIdentity`. It requires the exact trust
+anchor in `aws:SourceArn`, the owning account in `aws:SourceAccount`,
+`aws:PrincipalTag/x509Subject/CN=ticket-api-jenkins-agent`, and
+`aws:PrincipalTag/x509Issuer/CN=TicketAPI-Root-CA`. The earlier direct IAM
+user trust has been removed. The ECR inline policy grants
+`ecr:DescribeImages` and `ecr:ListImages` on the Ticket-API repository.
+
+[`roles_anywhere.tf`](../terraform/roles_anywhere.tf) defines
+`aws_rolesanywhere_trust_anchor.jenkins` and `aws_rolesanywhere_profile.jenkins`.
+The private CA signs the agent certificate. The trust anchor registers the
+CA's public certificate from `roles_anywhere_ca_certificate` so AWS can
+validate the chain. The profile lists the deployment role and sets
+`duration_seconds = 3600`. The role trust policy controls who may obtain a
+session. Its identity policies and permissions boundary limit what that
+session can do. See the
+[IAM Roles Anywhere trust model](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html).
 
 Terraform attaches `TicketAPI-Jenkins-PermissionsBoundary` to the role by
 referencing the ARN of a customer-managed policy created separately in AWS.
@@ -167,8 +184,8 @@ configured EC2 instance and the Session Manager shell document. It includes
 session operations subject to its session condition, transfer-bucket listing
 and location, and temporary object operations under the target-instance
 prefix. Image pulls, secret decryption, and backup uploads use the EC2 role.
-The operator supplies Jenkins's interactive source credentials separately.
-The repository has no IAM Roles Anywhere configuration for Jenkins.
+The agent receives its external AWS profile and read-only PKI mounts through
+operator-managed Docker configuration. See [Jenkins Operations](jenkins.md).
 
 ## PostgreSQL Backup Storage
 
@@ -199,6 +216,8 @@ $env:AWS_PROFILE = "ticketapi-tf"
 $env:TF_VAR_ec2_ami_id = "ami-REPLACE_WITH_VALID_AMI"
 
 aws sts get-caller-identity
+$caPath = 'C:\secure\ticket-api-root-ca.crt'
+$env:TF_VAR_roles_anywhere_ca_certificate = Get-Content -LiteralPath $caPath -Raw
 Set-Location .\terraform
 
 terraform init
@@ -215,6 +234,13 @@ verified in the project's Windows PowerShell environment; the unquoted
 
 Review the saved plan before applying it. The workflow does not use
 `-auto-approve`.
+
+Replace `$caPath` with the location of the public CA certificate. Keep the
+same approved PEM source and representation across plan and apply sessions.
+If the plan shows a PEM-only difference, compare SHA-256 certificate
+fingerprints locally before normalizing the text. Review any actual
+certificate change explicitly. Keep private keys and saved plans outside
+version control.
 
 A recorded operator verification for the preceding security-hardening stage
 reported:
@@ -236,6 +262,9 @@ Terraform currently exports:
 ```bash
 terraform -chdir=terraform output -raw ecr_repository_url
 terraform -chdir=terraform output -raw postgres_backup_bucket_name
+terraform -chdir=terraform output -raw jenkins_trust_anchor_arn
+terraform -chdir=terraform output -raw jenkins_roles_anywhere_profile_arn
+terraform -chdir=terraform output -raw jenkins_deployer_role_arn
 ```
 
 It does not export the EC2 instance ID, public IP, or Ansible transfer bucket.
@@ -249,7 +278,7 @@ change.
 | `ticketapi-tf` | Assumes `TicketAPI-Terraform-Deployer` to provision represented resources |
 | `ticketapi-dev` | Runs Ansible through SSM and accesses the dedicated transfer bucket |
 | GitHub ECR publisher role | Accepts short-lived OIDC sessions from this repository's `main` branch and pushes only to its ECR repository |
-| Jenkins deployment role | Assumed through `ticketapi-jenkins` for ECR metadata, SSM sessions and scoped Ansible transfers |
+| Jenkins deployment role | Assumed through IAM Roles Anywhere with `ticketapi-jenkins` for ECR metadata, SSM sessions and scoped Ansible transfers |
 | Authorized publisher profile | Supports the documented manual publication fallback |
 | EC2 instance role | Registers with SSM, pulls from ECR, reads and decrypts deployment secrets, and accesses PostgreSQL backup objects |
 
@@ -285,6 +314,11 @@ policy for the Terraform role to create and manage the Jenkins role. That
 administrative policy and the Jenkins boundary's rules are AWS-side bootstrap
 dependencies. Provisioning authority belongs to the Terraform identity.
 Jenkins uses the bounded deployment role with scoped runtime policies.
+
+The operator reports provisioning Roles Anywhere through a separately
+managed `TicketAPI-Terraform-RolesAnywhere` policy. That policy, the Jenkins
+permissions boundary, and CA issuance remain bootstrap dependencies outside
+the Terraform root module.
 
 The custom EC2 inline policy allows `ssm:GetParameter` and
 `ssm:GetParameters` for only the four calculated parameter ARNs. It allows
@@ -349,19 +383,21 @@ fixed monthly cost estimate.
 - The workflow currently contains an environment-specific publisher role ARN;
   the account identifier is not a credential, but portability requires making
   this value configurable.
-- The Jenkins role references an account-specific boundary, and its trust
-  policy names an account-specific development IAM user. Bootstrapping the
-  role in a new account requires corresponding IAM prerequisites.
+- The Jenkins role references an account-specific boundary and trust anchor.
+  A new account needs AWS-side bootstrap permissions, the approved CA
+  certificate, and an issued agent certificate. Certificate replacement
+  remains manual.
 - The private subnet has no NAT gateway and hosts no workload.
 - There is no managed database service.
 - There is no load balancer, Elastic IP, managed certificate service, or
   high-availability ingress.
-- Initial certificate issuance is an operator-run step; only renewal is
-  automated by the repository files.
+- Initial HTTPS certificate issuance is an operator-run step; Let's Encrypt
+  renewal is automated by the repository files.
 - Public reachability depends on DDNS correcting the A record after an EC2
   public-address change and on DNS cache expiration.
 - Pre-change backups are implemented. Scheduled backups, recurring isolated
-  restore drills, monitoring, and alerts remain future work.
+  restore drills, application and infrastructure monitoring, and operational
+  alerting remain future work.
 - Cloudflare is configured as DNS-only, so client traffic reaches the EC2
   origin directly and does not receive Cloudflare proxy protections.
 

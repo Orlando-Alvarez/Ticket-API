@@ -95,10 +95,52 @@ Run approved deployment and rollback separately in Jenkins.
 - A GitHub Actions-only pipeline would reduce the number of systems to operate.
   The split lets this project develop a dedicated deployment runner while
   keeping the existing CI workflow and publisher permissions focused.
-- Interactive source credentials can expire during operation and remain
-  accessible to processes in the agent. Workload identity renewal is planned.
+- The local agent obtains renewable AWS sessions through IAM Roles Anywhere.
+  Delivery depends on the agent and on manual certificate maintenance.
 
 See [CI and Delivery](ci-cd.md) for publication and Jenkins evidence.
+
+## IAM Roles Anywhere for External Jenkins Workload Identity
+
+**Decision.** Use a private X.509 identity and IAM Roles Anywhere for the
+Docker-based Jenkins agent.
+
+**Context.** Jenkins runs outside AWS on Docker Desktop and WSL 2. The goal
+was to keep that layout, avoid a separate EC2 agent, remove human sign-in
+from job execution, and give the agent a dedicated, restricted IAM role.
+
+**Benefits.** AWS CLI and Boto3 obtain renewable temporary sessions through
+the credential helper. The Terraform trust policy limits the source and
+certificate attributes, and the role retains its permissions boundary.
+
+**Alternatives and trade-offs.** These are design comparisons.
+
+| Alternative | Trade-off |
+| --- | --- |
+| Dedicated IAM user with access keys | Simpler setup, with long-lived credentials to store and rotate |
+| Interactive AWS login and AssumeRole | The former `aws login --remote` workflow used temporary sessions tied to a human credential lifecycle |
+| EC2-hosted agent with an instance profile | Simplifies AWS credential sourcing at the cost of another hosting model and its infrastructure |
+| GitHub Actions with OIDC | Could reduce the number of CI/CD systems. It applies directly to GitHub jobs, including the existing publisher, while the local Jenkins agent needs its own identity |
+
+**Current limitations.** Roles Anywhere introduces CA and key management.
+Replacement is manual, and full renewal and individual revocation have
+not been tested. Advanced PKI automation is deferred to keep operational
+effort proportional to this deployment. The [Jenkins guide](jenkins.md)
+describes the external profile and certificate lifecycle.
+
+## Scheduled Credential Health
+
+**Decision.** Run a daily Jenkins job for certificate lifetime, credential
+provider, STS, and ECR checks.
+
+**Context and benefits.** An expiring certificate or broken profile can
+block a release. A separate job exposes those failures in Jenkins without
+running a deployment or waiting for a release window.
+
+**Trade-offs.** The check depends on the controller and agent, and it
+reports through build results. An external monitor or enforced deployment
+gate would require separate design. Application and infrastructure
+observability remains planned.
 
 ## Terraform for Infrastructure Provisioning
 
@@ -265,7 +307,7 @@ migrations on the same host that stores live data.
 | Decision | Rationale and alternative | Consequence and limit |
 | --- | --- | --- |
 | Manual approval for both Jenkins jobs | Allows review of release identity, backup implications, and runtime intent before mutation. Unattended deployment would require stronger automated evidence. | Approval adds wait time and depends on controller authorization. |
-| Separate rollback job | Rechecks the expected running image and historical target independently. A rollback nested in the deployment job would couple recovery to the failing execution. | The operator chooses when to run it. Its path-based Git guard is incomplete and the current source caveat must be reviewed. |
+| Separate rollback job | Rechecks the expected running image and historical target independently. A rollback nested in the deployment job would couple recovery to the failing execution. | The operator chooses when to run it. The path-based Git guard is incomplete. The Roles Anywhere test stopped at manual approval. |
 | Shared Jenkins lock | Serializes work on the same EC2 target across jobs. Per-job concurrency alone permits overlap between deployment and rollback. | Jobs can wait for approval while holding the lock. WSL and external automation require coordination. |
 | PostgreSQL backup before a change | Creates a recovery point independent of the image release. A local dump alone remains exposed to EC2 loss. | Backups take time and disk space. S3 metadata checks complement an isolated restore test. |
 | Failure diagnostics with operator decision | Captures observed state and lets the operator account for migrations and partial failures. | The job reports the evidence and leaves rollback classification to the operator. An abort or lost agent can prevent artifact collection. |
