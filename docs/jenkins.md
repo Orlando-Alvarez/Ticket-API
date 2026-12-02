@@ -2,35 +2,123 @@
 
 [Back to the main README](../README.md) · [CI and Delivery](ci-cd.md)
 
-## Controller and Agent
+## Controller and Agent Architecture
 
 The operator runs the `ticket-api-jenkins` controller locally with
 `jenkins/jenkins:lts-jdk21` at <http://localhost:18081>. Its inbound Docker
-agent, `ticket-api-cd-agent`, joins the shared Docker network over WebSocket.
-The controller home and agent workspace use persistent Docker volumes.
-Controller startup, plugin installation, node registration, and credentials
-are configured in the operator environment.
+agent, `ticket-api-cd-agent`, connects over WebSocket on
+`ticket-api-jenkins-net`. The reported setup uses Docker Desktop with WSL 2,
+`unless-stopped` for the agent, and the persistent
+`ticket-api-cd-agent-workspace` volume. The controller home is also persisted.
+Controller startup, plugin installation, node registration, and the agent
+launch remain operator-managed.
+
+## Agent Tooling and Docker Image
 
 Build the agent for Linux x86-64 from the repository root.
 
 ```bash
-docker build --platform linux/amd64 -t ticket-api-cd-agent:dev -f jenkins/agent/Dockerfile .
+docker build --platform linux/amd64 -t ticket-api-cd-agent:roles-anywhere -f jenkins/agent/Dockerfile .
 ```
 
 The [agent Dockerfile](../jenkins/agent/Dockerfile) extends
 `jenkins/inbound-agent:jdk21`, installs Git, AWS CLI v2 and the Session
 Manager Plugin, and runs as the `jenkins` user. It installs Ansible Core,
 Boto3, and Botocore with CRT support in `/opt/ansible` and installs the
-`amazon.aws` and `community.docker` collections. Register the inbound node
+`amazon.aws` and `community.docker` collections. It pins IAM Roles Anywhere
+Credential Helper `1.8.6` for Linux x86-64 and checks the download with the
+`AWS_SIGNING_HELPER_SHA256` build argument. The pinned checksum is
+`3553fdc515e5682541a9ebdd37031ec7f461169aa13ccbb6fbd5b7259644113d`.
+OpenSSL availability was checked in the running agent by the operator.
+Register the inbound node
 with label `ticket-api-cd`. The controller needs Jenkins Pipeline, Git, and
-Lockable Resources support.
+Lockable Resources support. The health pipeline also uses Timestamper.
 
-Both jobs set `AWS_PROFILE=ticketapi-jenkins`, `AWS_DEFAULT_REGION=us-west-2`,
-and `ECR_REPOSITORY=ticket-api`. The profile assumes the expected
-`ticket-api-dev-jenkins-deployer` role from an interactive temporary
-development session. The agent can potentially access the source credentials.
-Keep it restricted to trusted SCM and approved operators. See
-[Security](security.md#jenkins-execution-identity).
+## Workload Identity with IAM Roles Anywhere
+
+All three jobs use `AWS_PROFILE=ticketapi-jenkins`,
+`AWS_DEFAULT_REGION=us-west-2`, and `ECR_REPOSITORY=ticket-api`. The retained
+profile name keeps existing pipeline and Ansible inventory references stable.
+AWS CLI and Boto3 invoke the credential helper through `credential_process`.
+The helper uses the client certificate and its private key to sign a
+request. IAM Roles Anywhere issues temporary credentials for the bounded
+Jenkins deployment role. New sessions can be obtained without an operator
+sign-in while the certificate and AWS trust remain valid. Certificate
+replacement has its own manual lifecycle.
+
+```mermaid
+flowchart LR
+    Agent[Jenkins Docker agent] --> SDK[AWS CLI or Boto3]
+    SDK --> Process[credential_process]
+    Process --> Helper[aws_signing_helper]
+    Key[Client certificate and private key] --> Helper
+    Helper -->|"Signed request"| Trust[IAM Roles Anywhere]
+    Trust -->|"Temporary role credentials"| SDK
+    SDK --> Services[ECR, SSM and transfer S3]
+```
+
+See [AWS trust configuration](aws-infrastructure.md#iam-roles-anywhere-for-jenkins)
+and [Security](security.md#jenkins-execution-identity).
+
+## Certificate and Credential Configuration
+
+In the operator-reported WSL setup, PKI material lives outside the repository
+under `~/.ticket-api-pki/`. The self-signed `TicketAPI-Root-CA` uses RSA
+4096, a passphrase-encrypted CA private key, and a 1,825-day validity period.
+The CA signs the RSA 2048 client certificate `ticket-api-jenkins-agent`
+with a 90-day validity period. The agent key has mode `0600`. Keep the CA
+private key out of Jenkins and out of the agent's mounts.
+
+| Read-only mount in the agent | Purpose |
+| --- | --- |
+| `/run/ticket-api/jenkins.crt` | X.509 client certificate signed by the private CA |
+| `/run/ticket-api/jenkins.key` | Client private key, readable by the agent user |
+| `/run/ticket-api/aws-config` | AWS profile and credential process |
+| `/run/secrets/jenkins-agent-secret` | Authenticates the inbound agent to the Jenkins controller |
+
+Set the agent environment to
+`AWS_CONFIG_FILE=/run/ticket-api/aws-config`,
+`AWS_SHARED_CREDENTIALS_FILE=/dev/null`,
+`AWS_PROFILE=ticketapi-jenkins`, and `AWS_EC2_METADATA_DISABLED=true`.
+The agent secret is for Jenkins. The certificate and private key are for AWS.
+Use the Terraform output ARNs to populate the external AWS config. Keep the
+`credential_process` setting on one line.
+
+```ini
+[profile ticketapi-jenkins]
+region = us-west-2
+credential_process = /usr/local/bin/aws_signing_helper credential-process --certificate /run/ticket-api/jenkins.crt --private-key /run/ticket-api/jenkins.key --trust-anchor-arn <TRUST_ANCHOR_ARN> --profile-arn <PROFILE_ARN> --role-arn <ROLE_ARN>
+```
+
+From Bash in WSL, check mount destinations and flags without listing source
+paths or file contents.
+
+```bash
+docker inspect --format '{{range .Mounts}}{{println .Destination .RW}}{{end}}' ticket-api-cd-agent
+docker exec ticket-api-cd-agent stat -c '%a %u:%g %n' /run/ticket-api/jenkins.key
+```
+
+Confirm the four authentication mounts report `false` for writable and the
+agent user can read its key. These read-only diagnostics run inside the
+existing agent from WSL. Keep caller identity output private.
+
+```bash
+docker exec ticket-api-cd-agent aws configure list-profiles
+
+docker exec ticket-api-cd-agent aws_signing_helper version
+
+docker exec ticket-api-cd-agent openssl version
+
+docker exec ticket-api-cd-agent openssl x509 -in /run/ticket-api/jenkins.crt -noout -enddate
+
+docker exec ticket-api-cd-agent aws sts get-caller-identity --profile ticketapi-jenkins --query Arn --output text
+
+docker exec ticket-api-cd-agent /opt/ansible/bin/python -c 'import boto3; c = boto3.Session(profile_name="ticketapi-jenkins").get_credentials(); print(c.method if c else "unavailable")'
+```
+
+Expect `ticketapi-jenkins`, the Jenkins deployment role, and
+`custom-process` for Boto3. Avoid running the credential process directly
+in a console because its JSON output contains session credentials.
 
 ## Pipeline Definitions and Syntax Checks
 
@@ -42,11 +130,16 @@ pipeline definitions and Ansible files. Ensure the checkout can fetch
 | --- | --- | --- |
 | `ticket-api-cd-deployment` | [Jenkinsfile](../Jenkinsfile) | `RELEASE_SHA` |
 | `ticket-api-rollback` | [Jenkinsfile.rollback](../Jenkinsfile.rollback) | `CURRENT_SHA` and `ROLLBACK_SHA` |
+| `ticket-api-credentials-health` | [Jenkinsfile.credentials-health](../Jenkinsfile.credentials-health) | None |
+
+For Credentials Health validation, select `feat/jenkins-roles-anywhere` in
+SCM. After merge, the operator must switch the job to `main` and confirm
+that the schedule uses the merged definition.
 
 `ticket-api-cd-scm-test` was an earlier operator job. Job names live in Jenkins.
 The filenames above live in Git. For edits before commit, use the Declarative
 Pipeline linter in [Testing](testing.md#jenkins-pipeline-validation).
-Pasting either current pipeline into **Pipeline script** and running it can
+Pasting a release pipeline into **Pipeline script** and running it can
 reach production operations after approval and also requires a suitable
 workspace. Use the linter for syntax-only checks.
 
@@ -124,13 +217,38 @@ preserves the live PostgreSQL data and does not reverse schema migrations.
 The rollback preflight can inspect an unhealthy or stopped API when Docker,
 the container image reference, and PostgreSQL remain available.
 
-The [current rollback source](../Jenkinsfile.rollback) has a blank line
-after the inventory continuation in `Verify Current EC2 Release`.
-This splits the command before the playbook argument. Treat the
-operator-reported successful rollback as historical evidence. Review the
-initial command before relying on this checkout and confirm the corrected
-command in a controlled test. A rollback failure logs an investigation
-message and does not run the deployment job's diagnostic hook.
+Both rollback preflight invocations now pass the playbook argument on a
+continuous shell command. The complete rollback remains historical evidence.
+With Roles Anywhere, the operator reported reaching manual approval and
+intentionally aborting before a rollback was applied. A rollback failure
+logs an investigation message without the deployment job's diagnostic hook.
+
+## Credentials Health Pipeline
+
+The health job runs independently of deployment and rollback. Jenkins
+`cron('H 8 * * *')` schedules it daily at the job's hashed minute during
+the 08:00 hour in the controller's time zone. The job needs the controller
+and agent to be available. It timestamps logs, retains 30 builds, disables
+concurrent executions of itself, and has a five-minute timeout.
+
+| Stage | Check |
+| --- | --- |
+| Verify Certificate | Checks readability and uses OpenSSL to report the subject, issuer and validity dates |
+| Check Certificate Expiration | Runs OpenSSL `-checkend` using the seven-day critical check first and the 30-day warning check second |
+| Verify Credential Provider | Requires Boto3 to resolve `custom-process` |
+| Verify AWS Identity | Confirms the expected STS assumed-role ARN |
+| Verify ECR Connectivity | Queries image metadata with `--max-items 1` |
+
+| Result | Condition |
+| --- | --- |
+| `SUCCESS` | More than 30 days remain and all checks pass |
+| `UNSTABLE` | The 30-day check fails but the seven-day check passes and later checks succeed |
+| `FAILURE` | The seven-day check fails, certificate validation fails, or another required check fails |
+
+The health job does not take the deployment lock, change EC2 or the database,
+or run a release job. It reports in Jenkins without external notifications
+or an automatic deployment gate. It checks credential health. Certificate
+renewal and general observability remain separate work.
 
 ## Timeouts and Locking
 
@@ -161,13 +279,42 @@ flowchart LR
     Change -->|"Scope exits"| Release[Release resource]
 ```
 
-## Troubleshooting and Evidence
+## Certificate Maintenance
+
+Certificate replacement is manual and the complete procedure is pending
+validation. Coordinate it outside a release window.
+
+1. Check the certificate expiry and verify the controller and agent are idle.
+2. Generate a new agent key and issue a new certificate with the same CA.
+   Preserve the required subject and issuer attributes.
+3. Verify the chain with `openssl verify -CAfile "$CA_CERT" "$NEW_CERT"`.
+   Compare the SHA-256 hashes of the public keys extracted with
+   `openssl x509 -in "$NEW_CERT" -pubkey -noout` and
+   `openssl pkey -in "$NEW_KEY" -pubout`. Set those paths locally and keep
+   the private key protected with mode `0600`.
+4. Test the new files in an isolated container without starting a release
+   or adding the CA private key to the container.
+5. Recreate the agent with the new read-only mounts and wait for it to
+   reconnect.
+6. Verify the STS role, ECR metadata access, and Credentials Health result
+   before resuming release jobs.
+
+Replacing a certificate does not invalidate the previous one. If a key is
+exposed, authorized operators can disable the affected trust anchor or
+profile to stop new sessions for identities using it. Existing sessions may
+remain valid until expiry. Coordinate the impact and reconcile Terraform
+afterward. This is a trust-resource response and does not revoke an individual
+certificate. This deployment has no configured CRL.
+
+## Troubleshooting and Operational Limits
 
 | Symptom | Check |
 | --- | --- |
 | Job waits before stages | Check the `ticket-api-cd` label, WebSocket connection, executor, and shared lock holder. |
-| Profile missing or session expired | Confirm `ticketapi-jenkins` in the agent's execution context and renew the temporary source session through the operator procedure. |
-| STS identity mismatch or `AccessDenied` | Check the exact `Arn` selector, expected assumed role, source session, relevant policy and boundary. |
+| Profile missing or provider differs | Check `AWS_CONFIG_FILE`, the read-only mount and the profile name. Inspect the Boto3 provider without printing credentials. |
+| Certificate expired or helper fails | Check the reported end date, file readability, helper version and TLS/network connectivity. Escalate to the certificate maintenance procedure. |
+| Session issuance denied | Confirm that trust anchor and profile are enabled and that the role, CA chain, subject and issuer match the configured policy. |
+| STS identity mismatch or service `AccessDenied` | Check the `Arn` selector, expected deployment role, boundary and resource-specific permissions. |
 | ECR lookup fails | Check the region, image tag, Git history, and ECR permissions. An unknown tag can fail before approval or backup. |
 | SSM connection fails | Check the inventory profile, instance management status, Session Manager Plugin and scoped SSM and transfer-bucket permissions. |
 | Backup or verification fails | Review the failed stage and AWS or Ansible error. Follow the [recovery runbook](disaster-recovery.md) before retrying. |
@@ -178,4 +325,7 @@ logs. `previous-image.txt` records a digest-pinned image reference. It contains
 neither PostgreSQL data nor the prior deployment configuration. Artifacts
 `recovery-report.txt` and `recovery-state.json` are discussed in the recovery
 runbook. See [operator-reported evidence](testing.md#operator-verified-delivery-evidence)
-for the tested release and failure scenarios.
+for tested releases and failure scenarios, and
+[workload identity validation](testing.md#jenkins-workload-identity-validation)
+for certificate-based access. The active Jenkins configuration and mount
+lifecycle remain managed by the operator.

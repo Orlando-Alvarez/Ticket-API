@@ -109,7 +109,10 @@ Use the [deployment job](jenkins.md#deployment-pipeline) with an approved
 `RELEASE_SHA` published from `main`. The controller uses Git SCM and runs
 Ansible in `ticket-api-cd-agent`. The inventory reads `AWS_PROFILE` from the
 control node and falls back to `ticketapi-dev` if it is unset or empty.
-Jenkins sets it to `ticketapi-jenkins`. The `ticket_api` group selects
+Jenkins sets it to `ticketapi-jenkins` and obtains temporary credentials
+through IAM Roles Anywhere. Use the
+[agent credential checks](jenkins.md#certificate-and-credential-configuration)
+before troubleshooting a failed AWS call. The `ticket_api` group selects
 `ticket-api-ec2`. Ansible connects with `amazon.aws.aws_ssm` and the Session
 Manager Plugin and uses the private transfer bucket for modules and files.
 On EC2, tasks use privilege escalation. The EC2 role pulls the image,
@@ -202,7 +205,9 @@ docker logout $Registry
 
 ## Ansible Control Node
 
-The verified controller is Ubuntu WSL.
+The operator's manual Ansible control node is Ubuntu WSL. It uses the
+operator's separate AWS profile, which may require an interactive sign-in.
+EC2 continues to authenticate through its instance profile in both paths.
 
 ### Required Tools
 
@@ -508,8 +513,9 @@ evidence is linked in [Automated ECR Publication](#automated-ecr-publication).
 ## Current Deployment Limitations
 
 - The documented manual publisher remains available as a fallback.
-- Jenkins requires approval and an interactive temporary AWS source session.
-  The manual WSL path requires separate coordination.
+- Jenkins requires release approval, a connected agent, and valid X.509
+  authentication through IAM Roles Anywhere. The manual WSL path uses
+  independent operator credentials and requires separate coordination.
 - ECR registry values are environment-specific in the current playbooks.
 - The inventory uses a static EC2 instance ID.
 - Nginx terminates TLS on one EC2 instance; there is no load balancer, Elastic

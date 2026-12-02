@@ -32,8 +32,11 @@ confirm the archive catalog and object metadata. A full restore verifies
 readability and database behavior. Equal lengths do not establish
 cryptographic integrity of the archive.
 
-Both Jenkins jobs invoke this playbook before applying the image. The backup
-runs on EC2 and the upload uses the EC2 role. Authorized operators can invoke
+The deployment and rollback jobs invoke this playbook
+before applying the image. The backup
+runs on EC2 and the upload uses the EC2 instance role. Jenkins uses IAM Roles
+Anywhere for orchestration through SSM and the separate transfer bucket.
+Authorized operators can invoke
 it from the [Ansible control node](deployment.md#ansible-control-node).
 Running it creates a backup file on EC2 and a new S3 object.
 

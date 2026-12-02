@@ -19,10 +19,9 @@ also useful during maintenance:
 python -m ruff check .
 ```
 
-At the time of this documentation review, the broader command reports three
-pre-existing findings in `ansible/files/sync_certbot_credentials.py`; that
-file is outside the CI Ruff scope. The enforced CI command passes. This gap
-should be fixed in a separate code change rather than hidden by documentation.
+The CI-scoped command passes locally. The broader check reports three
+pre-existing findings in `ansible/files/sync_certbot_credentials.py`
+(`I001`, `UP012`, and `SIM102`), which is outside the CI Ruff scope.
 
 ## Application Test Suite
 
@@ -136,10 +135,11 @@ boundary.
 Use the controller's Declarative Pipeline linter from the repository root.
 From Bash, set `JENKINS_USER` to your local user and enter your Jenkins API
 token at the password prompt. The SCM paths are
-[`Jenkinsfile`](../Jenkinsfile) and [`Jenkinsfile.rollback`](../Jenkinsfile.rollback).
+[`Jenkinsfile`](../Jenkinsfile), [`Jenkinsfile.rollback`](../Jenkinsfile.rollback),
+and [`Jenkinsfile.credentials-health`](../Jenkinsfile.credentials-health).
 
 ```bash
-for pipeline in Jenkinsfile Jenkinsfile.rollback; do
+for pipeline in Jenkinsfile Jenkinsfile.rollback Jenkinsfile.credentials-health; do
   curl --fail-with-body --user "$JENKINS_USER" \
     --form "jenkinsfile=<$pipeline" \
     http://localhost:18081/pipeline-model-converter/validate || break
@@ -270,7 +270,7 @@ describe historical runs and do not identify the currently active release.
 | Scenario | Reported result |
 | --- | --- |
 | Jenkins deployment | `SUCCESS` from `a4205d5de9d08e616231111c14f85ecb316d3126` to `99a45f5e7a69cf47e1c07584c0b43c8a3c65c9cd`. New digest `sha256:b4214bf194e16ae82d2b90c92fc4ab3687f394e2d19f625884ff7d86650e6f3d`. |
-| Controlled rollback | `SUCCESS` from `99a45f5` to `a4205d5`. Restored digest `sha256:456b23568de3adabcbf9deef2fa178843d9043105e5284455edf8d41200dab59`. The current rollback source has a [shell caveat](jenkins.md#controlled-rollback) requiring a separate retest. |
+| Controlled rollback | Historical `SUCCESS` from `99a45f5` to `a4205d5`. Restored digest `sha256:456b23568de3adabcbf9deef2fa178843d9043105e5284455edf8d41200dab59`. This predates Roles Anywhere. |
 | PostgreSQL backup | Custom archive created, catalog checked, uploaded to S3, and encryption metadata verified. |
 | PostgreSQL restore | Manual restore succeeded in an isolated PostgreSQL container. |
 | Shared lock | Two independent Jenkins jobs exercised serialization. One held the resource about 45 seconds and the waiting job completed in about 90 seconds. |
@@ -278,8 +278,51 @@ describe historical runs and do not identify the currently active release.
 | Unknown release | A 40-zero `RELEASE_SHA` returned ECR `ImageNotFoundException`. Backup and deployment were skipped, Jenkins reported that deployment had not started and no application rollback was indicated, and the shared lock was released. The expected result was `FAILURE`. |
 
 Pending coverage includes scheduled restore drills and measured RPO/RTO,
-timeout and agent-loss scenarios, rollback shell regression checks, and
+timeout and agent-loss scenarios, a full rollback under Roles Anywhere, and
 release/configuration compatibility under failure.
+
+## Jenkins Workload Identity Validation
+
+These are operator-reported results. The current Terraform and Dockerfile
+were reviewed separately from the live evidence.
+
+- Terraform provisioned the trust anchor and profile and updated the role
+  trust policy. The new agent ran on Docker Desktop with WSL 2, connected to
+  the controller, and used read-only certificate mounts with the installed
+  Credential Helper.
+- AWS STS returned the expected assumed role, ECR metadata was accessible,
+  and Boto3 selected `custom-process`. Ansible selected the intended
+  inventory profile, established an SSM session, and returned a successful
+  `ansible.builtin.ping`.
+- A complete deployment succeeded with IAM Roles Anywhere. The separate
+  rollback job reached manual approval and was intentionally aborted before
+  applying the rollback. The prior complete rollback is the historical
+  result above.
+- After the old trust was removed, a direct `sts:AssumeRole` attempt from
+  the personal IAM user returned `AccessDenied` and Roles Anywhere still
+  worked. The legacy agent was removed and the personal profile was no
+  longer available in the new agent.
+
+The current rollback source has both preflight arguments on a continuous
+command. This source check is separate from a runtime rollback test.
+
+## Credential Health Pipeline Validation
+
+The operator checked certificate validity with OpenSSL and reported the
+following job results.
+
+| Run | Result |
+| --- | --- |
+| Normal certificate and thresholds | `SUCCESS` |
+| Warning threshold simulated in Jenkins Replay | `UNSTABLE` |
+| Critical threshold simulated in Jenkins Replay | `FAILURE` |
+| Normal configuration restored | `SUCCESS` |
+
+Replay temporarily changed the thresholds without altering the certificate
+or the versioned Jenkinsfile. Real expiry, certificate replacement, and
+revocation were outside those tests. See
+[Credentials Health](jenkins.md#credentials-health-pipeline) for the
+configured thresholds and schedule.
 
 ## Evidence Worth Capturing
 

@@ -20,6 +20,9 @@ Systems Manager.
 - Jenkins resolves the requested commit to an ECR digest and requires approval
   before deploying. The deployment and rollback jobs share a lock, back up
   PostgreSQL, and verify the deployed digest, container health, and readiness.
+- The local Jenkins agent uses an X.509 workload identity to obtain temporary
+  AWS credentials from IAM Roles Anywhere. A daily Credentials Health job
+  checks certificate expiry, the credential provider, STS, and ECR access.
 - Deployment failure diagnostics capture the observed EC2 state for the
   operator. Infrastructure and deployment use Terraform and Ansible,
   respectively, with SSM in place of public SSH.
@@ -33,12 +36,12 @@ Systems Manager.
 | Jenkins delivery to EC2 and controlled image rollback | Implemented. Successful deployment and rollback reported by the operator |
 | PostgreSQL backup and restore | Pre-change S3 backups implemented. Archive validation, upload verification, and one isolated manual restore reported by the operator |
 | Recovery diagnostics and shared locking | Implemented and exercised in operator-reported failure simulations and concurrent-job tests |
-| Renewable workload identity, scheduled backups, and observability | Planned |
+| Jenkins workload identity | IAM Roles Anywhere implemented. End-to-end deployment reported by the operator |
+| Scheduled credential health | Implemented. Normal and simulated threshold outcomes reported by the operator |
+| Application and infrastructure observability, scheduled database backups | Planned |
 
 See [Testing and Validation](docs/testing.md#operator-verified-delivery-evidence)
-for historical results. Review the
-[rollback preflight issue](docs/jenkins.md#controlled-rollback) before running
-the current checkout.
+for historical results and the scope of the Roles Anywhere tests.
 
 ## Architecture
 
@@ -47,13 +50,15 @@ flowchart LR
     CI[GitHub Actions] -->|"Publish through OIDC"| Registry[Private ECR]
     Registry -->|"Resolve commit tag to digest"| Jenkins[Jenkins Docker agent]
     Operator[Operator] -->|"Approve deployment or rollback"| Jenkins
+    Jenkins -->|"X.509 signed request"| RolesAnywhere[IAM Roles Anywhere]
+    RolesAnywhere -->|"Temporary deployment role credentials"| Jenkins
     Jenkins -->|"Ansible over SSM"| Host[Amazon Linux EC2]
     Host -->|"Pull selected digest"| Registry
     Host --> API[FastAPI and Alembic]
     Client[API client] -->|"HTTPS"| Proxy[Nginx on EC2]
     Proxy --> API
     API --> DB[(PostgreSQL on EC2)]
-    DB -->|"Pre-change logical backup"| Backup[Private S3 backup bucket]
+    DB -->|"Dump uploaded by EC2 instance role"| Backup[Private S3 backup bucket]
 ```
 
 Terraform provisions the AWS network, EC2, IAM, ECR, S3, and KMS. The
@@ -67,6 +72,7 @@ Docker volume on the same host. See [Architecture](docs/architecture.md).
 | Persistence | PostgreSQL 16, SQLAlchemy 2, Alembic |
 | Runtime and edge | Docker, Docker Compose, Nginx, Cloudflare DNS, Certbot |
 | Infrastructure and deployment | AWS, Terraform, Ansible, Systems Manager |
+| AWS workload identity | GitHub OIDC, IAM Roles Anywhere, EC2 instance profile |
 | CI, delivery, and testing | GitHub Actions, Jenkins, Pytest, Ruff |
 
 ## API and Local Quick Start
@@ -111,6 +117,10 @@ then requires approval before applying the target digest. Ubuntu WSL remains
 an authorized operator alternative. See
 [CI and Delivery](docs/ci-cd.md) and [Jenkins Operations](docs/jenkins.md).
 
+The separate [Credentials Health job](docs/jenkins.md#credentials-health-pipeline)
+checks the agent's certificate and AWS access on a schedule. Deployment and
+rollback approvals remain independent of that job's result.
+
 ## Backup and Recovery
 
 Both jobs create a custom-format PostgreSQL dump before changing the
@@ -128,12 +138,11 @@ See [Backup and Restore](docs/backup-and-restore.md) and
 
 ## Security and Operational Limits
 
-GitHub, Jenkins, the operator, and EC2 use separate AWS identities. Jenkins
-uses an interactive temporary source session to assume a bounded deployment
-role. EC2 pulls images, reads scoped KMS-protected parameters, and uploads
-backups using its instance role. Jenkins approvals and artifacts should be
-restricted to authorized operators. Keep logs, backups, and credentials out
-of public build evidence. See [Security](docs/security.md).
+GitHub, Jenkins, the operator, and EC2 use separate AWS identities. The Jenkins
+agent obtains renewable AWS sessions without permanent AWS access keys. Its
+X.509 private key remains sensitive, and certificate replacement is manual.
+EC2 pulls images, reads scoped KMS-protected parameters, and uploads backups
+with its own instance role. See [Security](docs/security.md).
 
 The current topology has one EC2 host. Jenkins selects an image digest
 but applies the deployment configuration from its SCM checkout.
@@ -166,10 +175,19 @@ the setup, CI commands, and operational test evidence.
 
 ## Roadmap
 
-1. Evaluate IAM Roles Anywhere and a renewable non-interactive Jenkins identity.
-2. Bind release artifacts to their deployment configuration and promote the
-   same image validated by CI.
-3. Add local backup cleanup, scheduled backups, recurring isolated restore
-   tests, and measured recovery objectives.
-4. Expand operational failure tests and add monitoring, centralized logs,
-   and alerting. Prometheus and Grafana are candidates.
+1. Start observability locally with Prometheus-compatible FastAPI HTTP
+   metrics, Prometheus, Grafana, and reproducible application dashboards.
+2. Evaluate Node Exporter, PostgreSQL metrics, Blackbox Exporter, Alertmanager
+   with one notification channel, and centralized logs through Loki and
+   Grafana Alloy. Size CPU, memory, and disk before extending Compose,
+   Ansible, and AWS. Keep administrative surfaces private and test controlled
+   failure and recovery cases.
+3. Bind deployments to release-aligned configuration and promote the same
+   image validated by CI.
+4. Schedule backups and local cleanup, repeat isolated restore drills, and
+   measure recovery objectives.
+5. Rehearse certificate replacement. Improve IAM bootstrap, remote Terraform
+   state and locking, and application secret rotation.
+
+Advanced OpenTelemetry and Tempo tracing, a Kubernetes learning environment,
+and further PKI automation are later options.

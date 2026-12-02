@@ -8,8 +8,9 @@ Describe the problem, the intended outcome, and the scope of this pull request.
 
 ## Validation
 
-List the exact commands run and actual results. Note skipped or unavailable
-checks and explain why. Do not include credentials or private configuration.
+List commands and actual results by category: automated tests, manual
+operational validation, and static or configuration checks. List checks
+that were not run and why. Redact credentials and private configuration.
 
 ## Impact
 
@@ -21,6 +22,7 @@ Select all that apply:
 - [ ] Docker or Compose configuration
 - [ ] AWS, IAM, Terraform, or Ansible
 - [ ] CI/CD or image publication
+- [ ] Observability, monitoring, or alerting
 - [ ] Documentation only
 
 Briefly explain each selected item. Unselected items are not applicable.

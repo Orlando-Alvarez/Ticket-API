@@ -66,7 +66,13 @@ is missing. Keep artifacts and logs restricted.
 | Wrong digest, unhealthy or stopped API | Confirm the live digest, migration compatibility, and backup availability. Evaluate controlled rollback |
 | API container reported absent or inspection inconclusive | Check Docker and the host over SSM. The rollback guard requires an inspectable current image. Follow the authorized manual runbook if the guard cannot be satisfied |
 | PostgreSQL unavailable | Investigate database, container, and volume health. Image rollback does not repair PostgreSQL or revert migrations |
-| SSM unavailable or AWS session expired | Restore authorized access, renew the source session if necessary, then recheck state before deciding |
+| Jenkins certificate expired | Confirm its end date and follow [certificate maintenance](jenkins.md#certificate-maintenance). A new AWS session requires a valid certificate |
+| Credential helper fails | Check the mounted files, helper version, credential process, and network access from the agent |
+| Trust anchor or profile problem | Confirm the expected resources are enabled, the role is listed, and the CA and certificate attributes match policy |
+| `AccessDenied` | Identify whether session issuance or a downstream AWS action failed. Review trust conditions, the role policy, and its boundary |
+| SSM unavailable | Check instance connectivity, SSM status, and permissions before deciding whether an operator can inspect EC2 |
+| Operator AWS session expired | Renew the separate authorized human profile before using the WSL procedure |
+| Agent or controller unavailable | Restore Jenkins availability or arrange an authorized WSL inspection and coordinate any mutation with operators |
 | Target digest missing from ECR | Find a verified available release and repeat compatibility review. Do not substitute an arbitrary tag |
 | Schema compatibility uncertain | Stop the image rollback and review migration history, the prior application’s expectations, and restore options |
 
@@ -74,6 +80,10 @@ Use the [Ansible control node](deployment.md#ansible-control-node) for an
 operator-run diagnostic. The playbook inspects runtime state through SSM. On a
 normal WSL shell it prints the summary without creating the Jenkins JSON
 artifact.
+
+Jenkins authentication failure can block releases and diagnostics while the
+API on EC2 continues using its instance profile. The former direct IAM user
+trust is disabled. Use the authorized operator identity for the WSL path.
 
 ```bash
 ansible-playbook -i ansible/Inventory/hosts.yml ansible/playbooks/inspect_recovery.yml
@@ -86,7 +96,7 @@ ansible-playbook -i ansible/Inventory/hosts.yml ansible/playbooks/inspect_recove
 2. Confirm that the target image exists in ECR, the target commit is an
    ancestor in `main`, and the application and database are compatible.
    Identify the pre-change backup before starting.
-3. Review the [rollback job and current source caveat](jenkins.md#controlled-rollback).
+3. Review the [rollback job and validation limits](jenkins.md#controlled-rollback).
    If the guard or current pipeline fails, keep the evidence and coordinate
    the authorized [manual alternative](deployment.md#deploy-ticket-api).
 4. In `ticket-api-rollback`, supply the verified `CURRENT_SHA` and

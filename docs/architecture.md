@@ -226,8 +226,8 @@ flowchart TB
     OIDC --> Publisher[GitHub ECR<br/>publisher role]
     Publisher -->|repository-scoped push| ECR
     Controller[Local Jenkins controller] -->|"WebSocket"| Agent[Jenkins Docker agent]
-    Agent -->|"Assume role and check identity"| STS[AWS STS]
-    STS --> JenkinsRole[Jenkins development role]
+    Agent -->|"Sign request with client certificate"| RolesAnywhere[IAM Roles Anywhere]
+    RolesAnywhere -->|"Issue temporary STS credentials"| JenkinsRole[Jenkins deployment role]
     JenkinsRole -->|"ECR metadata read"| ECR
     JenkinsRole -->|"Scoped managed sessions"| SSM[AWS Systems Manager]
     JenkinsRole -->|"Temporary modules and files"| S3[S3 transfer bucket]
@@ -264,6 +264,7 @@ flowchart LR
     Operator[Operator] -->|"Approve deployment or rollback"| Jenkins
     Operator -->|"Manual alternative"| ManualAnsible["Ansible in Ubuntu WSL"]
     Jenkins --> JenkinsAnsible["Ansible inside ticket-api-cd-agent"]
+    Jenkins --> CredentialsHealth["Scheduled Credentials Health job"]
     ECR -->|"EC2 pulls selected digest"| Image[Local image on EC2]
     ManualAnsible --> SSM[AWS Systems Manager]
     JenkinsAnsible --> SSM
@@ -299,7 +300,10 @@ after both test jobs and the Docker build succeed. A successful
 confirmed role assumption and image publication.
 
 Jenkins runs Ansible inside `ticket-api-cd-agent`. The operator can also run
-the playbooks from Ubuntu WSL. Both use Systems Manager. Jenkins adds
+the playbooks from Ubuntu WSL with a separate identity. Both use Systems
+Manager. The agent obtains temporary deployment-role credentials through IAM
+Roles Anywhere. The controller schedules Credentials Health independently of
+deployment and rollback. Jenkins adds
 approval, a shared lock across deployment and rollback, backup, and final
 verification. Ansible copies Compose, Nginx, and synchronization files from
 its current checkout, which can differ from the selected image's commit.
@@ -320,8 +324,10 @@ EC2 hosts the reverse proxy, API and PostgreSQL on one origin. An instance,
 disk, or Docker outage can affect the request path and local data together.
 S3 retains logical dumps independently. The transfer bucket serves Ansible
 sessions. ECR or SSM failure can prevent a release while the current runtime
-continues serving. Jenkins controller, agent, or credential loss affects
-the delivery control plane.
+continues serving. The delivery control plane depends on the local Jenkins
+controller and agent, a valid certificate and key, and IAM Roles Anywhere
+and STS reachability. Loss of these dependencies can prevent new jobs or
+session refresh while the EC2 runtime continues under its instance profile.
 
 The approved rollback job exchanges application images and keeps the live
 PostgreSQL volume and migration history. A deployment failure after Ansible
@@ -334,6 +340,7 @@ Planned work includes:
 - Automated PostgreSQL and JWT secret rotation
 - Build-once artifact promotion and release-aligned deployment configuration
 - Centralized metrics, logs, dashboards, and alerts
+- A rehearsed Jenkins certificate replacement and future PKI automation
 - Remote Terraform state and locking
 - Scheduled backups, recurring restore drills, and measured recovery objectives
 - Multi-host scheduling or high availability
