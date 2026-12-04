@@ -381,6 +381,50 @@ revocation were outside those tests. See
 [Credentials Health](jenkins.md#credentials-health-pipeline) for the
 configured thresholds and schedule.
 
+## Nginx Deployment Regression
+
+### Incident
+
+On December 4, 2026, the production metrics endpoint returned
+HTTP 200 instead of the expected HTTP 404 after a deployment.
+
+### Root Cause
+
+The existing Nginx container retained an outdated file bind mount
+after Ansible updated the host configuration.
+
+Different SHA-256 checksums confirmed that the host and container
+configuration files did not match.
+
+### Resolution
+
+The Nginx configuration was validated and only the Nginx container
+was recreated using the existing three-layer Compose configuration.
+
+### Prevention
+
+- Validate Nginx configuration during deployment.
+- Recreate Nginx without recreating its dependencies.
+- Verify HTTPS availability and metrics endpoint restrictions.
+- Fail deployment verification when unexpected HTTP codes are returned.
+
+### Expected Verification Results
+
+| Endpoint | Expected HTTP status |
+| --- | --- |
+| /api/v1/health | 200 |
+| /api/v1/health/ready | 200 |
+| /metrics | 404 |
+| /metrics/ | 404 |
+
+Internal metrics remain accessible through the Docker network.
+
+### Trade-off
+
+Nginx recreation is intentionally non-idempotent during deployment.
+This favors operational simplicity and configuration consistency
+over uninterrupted reverse proxy availability.
+
 ## Evidence Worth Capturing
 
 No screenshots are currently required by the codebase. Useful authentic
