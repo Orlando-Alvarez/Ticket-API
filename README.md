@@ -30,6 +30,11 @@ Systems Manager.
   request counters, latency histograms, and request and response sizes.
   Route normalization controls metric cardinality, while Nginx blocks
   external access to the metrics endpoint.
+- Python dependencies are locked with uv for consistent dependency
+  resolution across local development, GitHub Actions, and Docker.
+- Multi-stage Docker builds separate build tooling from the non-root
+  runtime image. Dependabot is configured to propose Python, Docker,
+  and GitHub Actions dependency updates.
 
 ## Implementation Status
 
@@ -43,6 +48,8 @@ Systems Manager.
 | Jenkins workload identity | IAM Roles Anywhere implemented. End-to-end deployment reported by the operator |
 | Scheduled credential health | Implemented. Normal and simulated threshold outcomes reported by the operator |
 | Application HTTP instrumentation | Implemented and validated locally with automated tests and Docker |
+| Dependency locking and multi-stage Docker builds | Implemented and validated locally |
+| Automated dependency updates with Dependabot | Configured; post-merge validation pending |
 | Prometheus, Grafana, infrastructure monitoring, and centralized logging | Planned |
 | Scheduled database backups | Planned |
 
@@ -74,7 +81,7 @@ Docker volume on the same host. See [Architecture](docs/architecture.md).
 
 | Responsibility | Stack |
 | --- | --- |
-| API and access control | Python 3.11+, FastAPI, Pydantic, Uvicorn, PyJWT, Argon2 |
+| API and access control | Python 3.12+, FastAPI, Pydantic, Uvicorn, PyJWT, Argon2 |
 | Persistence | PostgreSQL 16, SQLAlchemy 2, Alembic |
 | Runtime and edge | Docker, Docker Compose, Nginx, Cloudflare DNS, Certbot |
 | Infrastructure and deployment | AWS, Terraform, Ansible, Systems Manager |
@@ -157,17 +164,19 @@ and other tools require separate operator coordination.
 
 ## Testing
 
-Install the testing extra with `python -m pip install -e ".[test]"` in a
-virtual environment. Run the CI-scoped Ruff and application checks locally.
+Install the locked application and test dependencies using uv.
 
 ```bash
-python -m ruff check app tests ansible/files/cloudflare_ddns.py
-python -m pytest --ignore=tests/integration -v
+uv sync --locked --extra test
+uv lock --check
+uv pip check
+uv run --locked --extra test ruff check app tests ansible/files/cloudflare_ddns.py
+uv run --locked --extra test pytest --ignore=tests/integration -v
 ```
 
 The migration integration tests require a disposable PostgreSQL database
-named `ticket_api_test`. See [Testing and Validation](docs/testing.md) for
-the setup, CI commands, and operational test evidence.
+named `ticket_api_test`. See [Testing and Validation](docs/testing.md)
+for setup instructions, CI commands, and operational test evidence.
 
 ## Technical Documentation
 

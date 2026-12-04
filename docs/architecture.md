@@ -224,6 +224,34 @@ Validation errors add field details. Unexpected errors and database readiness
 failures return generic messages without SQL, credentials, or connection
 strings.
 
+## Container Build Architecture
+
+The application Dockerfile uses a multi-stage build with a shared
+Python 3.12 slim base.
+
+### Builder Stage
+
+- Uses uv 0.13.12 from its official container image.
+- Validates dependency resolution against uv.lock.
+- Installs runtime dependencies without the test extra.
+- Uses BuildKit cache mounts for dependency installation.
+- Installs Ticket-API as a non-editable Python package.
+
+### Runtime Stage
+
+- Copies the prepared virtual environment from the builder stage.
+- Prioritizes /app/.venv/bin in PATH.
+- Includes Alembic configuration and migration files.
+- Runs as the non-root appuser.
+- Excludes uv and test-only dependencies.
+
+Local validation reported a reduction in Docker image disk usage
+from 325 MB to 272 MB, approximately 16.3%.
+
+Dependency locking improves reproducibility but does not guarantee
+byte-identical images. Base image tags and build-system dependencies
+are not yet fully pinned.
+
 ## Local Container Architecture
 
 ```mermaid

@@ -94,6 +94,24 @@ network boundaries.
 Future monitoring services must access metrics through private
 network connections without exposing administrative interfaces publicly.
 
+## Software Supply Chain Security
+
+- Python dependencies are resolved through uv and recorded in uv.lock.
+- CI validates the lock file before installing application dependencies.
+- Docker builds use locked runtime dependencies.
+- Multi-stage builds exclude uv and test-only packages from runtime.
+- The setup-uv GitHub Action is pinned to a specific commit SHA.
+- Dependabot is configured to propose dependency updates.
+- Dependency updates require automated validation and manual review.
+- Automatic merging and deployment of dependency updates are not enabled.
+
+Dependency locking does not guarantee that packages are free of
+vulnerabilities. Dependency alerts, security updates, periodic reviews,
+and additional vulnerability scanning remain important.
+
+Full base image digest pinning, build dependency locking, image
+signing, and provenance enforcement remain future hardening work.
+
 ## Deployment Secret Management
 
 Local development still uses an ignored `.env` file created from

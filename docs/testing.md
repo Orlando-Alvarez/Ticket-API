@@ -9,14 +9,14 @@ operator-reported infrastructure and recovery tests.
 ## Static Analysis
 
 ```bash
-python -m ruff check app tests ansible/files/cloudflare_ddns.py
+uv run --locked --extra test ruff check app tests ansible/files/cloudflare_ddns.py
 ```
 
 This is the scope enforced by GitHub Actions. A broader repository check is
 also useful during maintenance:
 
 ```bash
-python -m ruff check .
+uv run --locked --extra test ruff check .
 ```
 
 The CI-scoped command passes locally. The broader check reports three
@@ -26,7 +26,7 @@ pre-existing findings in `ansible/files/sync_certbot_credentials.py`
 ## Application Test Suite
 
 ```bash
-python -m pytest --ignore=tests/integration -v
+	uv run --locked --extra test pytest --ignore=tests/integration -v
 ```
 
 The FastAPI fixtures override the production database dependency with a shared
@@ -50,7 +50,7 @@ No test coverage percentage is published.
 ### Application Metrics Tests
 
 ```bash
-python -m pytest tests/test_metrics.py -v
+	uv run --locked --extra test pytest tests/test_metrics.py -v
 ```
 
 The metrics test suite covers:
@@ -86,7 +86,7 @@ If Pytest cannot access its shared Windows temporary directory, use a unique
 base directory rather than changing assertions:
 
 ```powershell
-python -m pytest --ignore=tests/integration -v `
+	uv run --locked --extra test pytest --ignore=tests/integration -v `
   --basetemp "$env:TEMP\ticket-api-pytest-local"
 ```
 
@@ -112,11 +112,35 @@ Windows PowerShell example:
 $env:DATABASE_URL = "postgresql+psycopg://<test-user>:<test-password>@127.0.0.1:5432/ticket_api_test"
 $env:JWT_SECRET_KEY = "<test-only-secret>"
 
-python -m alembic upgrade head
-python -m pytest tests/integration -v
+uv run --locked --extra test alembic upgrade head
+uv run --locked --extra test pytest tests/integration -v
 ```
 
 Never point these tests at development or production data.
+
+## Locked Dependency Validation
+
+Local validation included:
+
+- Clean environment installation from uv.lock.
+- Dependency compatibility checks using uv pip check.
+- 142 passing tests with the initial locked dependency resolution,
+  including PostgreSQL integration tests.
+- 140 passing application tests after setting Python 3.12 as the
+  minimum supported version and regenerating the lock file.
+- Alembic path separator compatibility on Windows and Linux.
+- Successful multi-stage Docker image construction.
+- Matching versions of selected runtime dependencies across
+  Windows and Docker.
+- Non-root container execution.
+- Exclusion of uv and test-only dependencies from the runtime image.
+- Docker Compose startup, health checks, database connectivity,
+  and internal metrics validation.
+
+The final lock resolution must also pass PostgreSQL integration
+tests in GitHub Actions.
+
+Dependabot update execution requires post-merge validation.
 
 ## GitHub Actions CI
 
