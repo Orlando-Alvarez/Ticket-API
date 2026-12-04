@@ -7,6 +7,7 @@
   vars:
     ecr_repository: "891920435362.dkr.ecr.us-west-2.amazonaws.com/ticket-api"
     readiness_url: "http://127.0.0.1:8080/api/v1/health/ready"
+    https_domain: "api.orlandoalvarez.dev"
 
   tasks:
     - name: Validate expected image digest
@@ -50,6 +51,36 @@
       until: readiness_result.status | default(0) == 200
       changed_when: false
 
+    - name: Verify HTTPS availability and metrics restrictions
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --silent
+          - --show-error
+          - --noproxy
+          - "*"
+          - --max-time
+          - "10"
+          - --resolve
+          - "{{ https_domain }}:443:127.0.0.1"
+          - --output
+          - /dev/null
+          - --write-out
+          - "%{http_code}"
+          - "https://{{ https_domain }}{{ item.path }}"
+      loop:
+        - { path: "/api/v1/health", status: 200 }
+        - { path: "/api/v1/health/ready", status: 200 }
+        - { path: "/metrics", status: 404 }
+        - { path: "/metrics/", status: 404 }
+      register: https_check
+      changed_when: false
+      retries: 5
+      delay: 2
+      until: >-
+        https_check.rc == 0 and
+        https_check.stdout == (item.status | string)
+
     - name: Display deployment verification result
       ansible.builtin.debug:
         msg:
@@ -57,3 +88,4 @@
           - "Image: {{ container_info.stdout.split('|')[0] }}"
           - "Container health: healthy"
           - "API readiness: HTTP {{ readiness_result.status }}"
+          - "HTTPS availability and metrics restrictions verified"
