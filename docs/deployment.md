@@ -378,7 +378,26 @@ The deployment:
 9. Validates the merged Compose configuration without logging environment
    values.
 10. Starts the stack without building or pulling through Compose.
-11. Retries `/api/v1/health/ready` until it returns HTTP 200.
+11. Validates the Nginx configuration using a temporary container.
+12. Recreates only the Nginx service without recreating its dependencies.
+13. Retries `/api/v1/health/ready` until it returns HTTP 200.
+
+Nginx recreation is intentional on every deployment to prevent stale
+file bind mounts and refresh upstream DNS resolution.
+
+The targeted recreation preserves the existing Compose file layering:
+
+- `docker-compose.yml`
+- `compose.prod.yaml`
+- `compose.aws.yaml`
+
+This operation is not strictly idempotent and may cause a brief
+interruption of HTTP and HTTPS traffic. It does not recreate the API
+or PostgreSQL containers as part of the targeted Nginx operation.
+
+The separate `verify_deployment.yml` playbook verifies HTTPS availability
+and ensures that external access to `/metrics` and `/metrics/` returns
+HTTP 404.
 
 The synchronization occurs on the EC2 host; the application and PostgreSQL
 containers do not call Parameter Store. Docker Compose continues to consume a
