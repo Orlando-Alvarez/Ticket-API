@@ -149,7 +149,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Configure AWS credentials using OIDC
-        uses: aws-actions/configure-aws-credentials@v6.3.0
+        uses: aws-actions/configure-aws-credentials@v6.3.2
         with:
           role-to-assume: arn:aws:iam::891920435362:role/ticket-api-dev-github-ecr-publisher
           aws-region: ${{ env.AWS_REGION }}
