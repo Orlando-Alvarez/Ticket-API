@@ -1,16 +1,38 @@
-FROM python:3.12-slim
+
+FROM python:3.12-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
+FROM base AS builder
+
+COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /uvx /bin/
+
+ENV UV_LINK_MODE=copy
+
+COPY pyproject.toml uv.lock README.md .python-version ./
+
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked \
+    --no-dev \
+    --no-install-project \
+    --no-python-downloads
+
 COPY app ./app
 
-RUN --mount=type=cache,target=/root/.cache/pip \
-    python -m pip install --upgrade pip \
-    && python -m pip install .
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked \
+    --no-dev \
+    --no-editable \
+    --no-python-downloads
+
+FROM base AS runtime
+
+ENV PATH="/app/.venv/bin:$PATH"
+
+COPY --from=builder /app/.venv /app/.venv
 
 COPY alembic.ini ./
 COPY alembic ./alembic
