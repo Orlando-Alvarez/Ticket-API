@@ -28,17 +28,42 @@ flowchart LR
 
 | Job | Inputs and checks |
 | --- | --- |
-| `test` | Python 3.12, test extra, Ruff on `app`, `tests` and the DDNS script, followed by Pytest excluding `tests/integration` |
-| `postgres` | PostgreSQL 16 service with disposable `ticket_api_test`, `alembic upgrade head`, and the PostgreSQL integration tests |
-| `docker` | Waits for both test jobs and builds `ticket-api:ci` |
+| `test` | Python 3.12, uv, lock validation, locked test dependencies, dependency compatibility, Ruff, and application tests |
+| `postgres` | PostgreSQL 16, locked dependencies, Alembic migrations, and isolated PostgreSQL integration tests |
+| `docker` | Waits for both test jobs, builds the multi-stage image, and validates runtime isolation, non-root execution, application packaging, and Alembic configuration |
 | `publish-ecr` | Waits for the Docker job. Gets a short-lived AWS session, logs in to ECR, rebuilds the image, and pushes `sha-${GITHUB_SHA}` |
 
-The Docker build job verifies that the image builds. Publication creates a
+The Docker build job validates image construction and runtime
+properties. Publication creates a separate build using the same
+Dockerfile and locked Python dependencies. Publication creates a
 separate build. Promoting the exact tested image or a signed release bundle
 remains future work. The
 [successful main run](https://github.com/Orlando-Alvarez/Ticket-API/actions/runs/44975797065)
 shows both test jobs, Docker build, role assumption, ECR login, and image
 publication succeeding.
+
+## Automated Dependency Management
+
+Local development, CI, and Docker use uv.lock as the dependency
+resolution source.
+
+GitHub Actions validates the lock file before installing dependencies.
+An outdated lock file causes the workflow to fail rather than
+silently resolving new dependency versions.
+
+Dependabot is configured in .github/dependabot.yml to propose weekly
+updates for:
+
+- Python dependencies managed by uv.
+- Docker base images.
+- GitHub Actions dependencies.
+
+Dependency update pull requests require CI validation and manual
+review before merging.
+
+Dependabot does not deploy application changes directly.
+The existing ECR publication and Jenkins approval boundaries remain
+unchanged.
 
 ## Image Identity and Trust Boundaries
 

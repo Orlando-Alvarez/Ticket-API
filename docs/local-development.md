@@ -10,7 +10,8 @@ development. It does not describe the AWS deployment workflow.
 - Git
 - Docker Engine or Docker Desktop
 - Docker Compose v2.24.4 or later for configurations that use `!override`
-- Python 3.11 or later for direct host development
+- Python 3.12 for direct host development
+- uv 0.13.12 for dependency management
 
 Local Compose, FastAPI, and tests run without a Jenkins agent, a private CA,
 or IAM Roles Anywhere. Use AWS credentials only for the cloud operations
@@ -138,43 +139,52 @@ PostgreSQL data is intentional.
 
 ## Direct Python Development
 
-### Create a Virtual Environment
+### Install Locked Dependencies
 
-Windows PowerShell:
+Install uv using the official installation instructions:
+https://docs.astral.sh/uv/getting-started/installation/
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
-
-macOS, Linux, or Ubuntu WSL:
+The `.python-version` file selects Python 3.12 for development.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+uv --version
+uv lock --check
+uv sync --locked --extra test
+uv pip check
 ```
 
-### Install Dependencies
+uv creates and manages the project virtual environment in `.venv`.
+Manual activation is optional when using `uv run`.
+
+The `pyproject.toml` file defines allowed dependency versions, while
+`uv.lock` records the resolved direct and transitive dependencies.
+
+### Dependency Updates
+
+To update an individual dependency:
 
 ```bash
-python -m pip install --upgrade pip
-python -m pip install -e ".[test]"
+uv lock --upgrade-package fastapi
+uv sync --locked --extra test
 ```
 
-### Start PostgreSQL Only
+To update all permitted dependencies:
 
 ```bash
-docker compose up -d db
+uv lock --upgrade
+uv sync --locked --extra test
 ```
 
-When using this database from the host, configure `DATABASE_URL` with
-`localhost:5434`.
+Review dependency changes and run the complete test suite before
+committing an updated lock file.
+
+Do not edit `uv.lock` manually or bypass locked dependency validation.
 
 ### Apply Migrations and Run FastAPI
 
 ```bash
-python -m alembic upgrade head
-python -m uvicorn app.main:app --reload
+uv run --locked --extra test alembic upgrade head
+uv run --locked --extra test uvicorn app.main:app --reload
 ```
 
 Direct execution serves Swagger UI at <http://127.0.0.1:8000/docs>.
@@ -182,7 +192,7 @@ Direct execution serves Swagger UI at <http://127.0.0.1:8000/docs>.
 Create a migration after changing SQLAlchemy models:
 
 ```bash
-python -m alembic revision --autogenerate -m "describe the change"
+uv run --locked --extra test alembic revision --autogenerate -m "describe the change"
 ```
 
 Review generated migrations before applying them.
@@ -221,8 +231,15 @@ included in screenshots.
 
 ## Local Tests
 
-Run `python -m pytest --ignore=tests/integration -v` for application tests
-and `python -m ruff check app tests ansible/files/cloudflare_ddns.py` for
+Run for application tests:
+```bash
+ uv run --locked --extra test pytest --ignore=tests/integration -v
+```
+and run:
+```bash
+uv run --locked --extra test ruff check app tests ansible/files/cloudflare_ddns.py
+```
+for
 the CI lint scope. The PostgreSQL integration suite uses a separate,
 disposable `ticket_api_test` database. Follow
 [Testing and Validation](testing.md#postgresql-integration-tests) before
