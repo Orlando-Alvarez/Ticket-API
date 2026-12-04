@@ -118,7 +118,49 @@
       environment:
         TICKET_API_IMAGE: "{{ ticket_api_image }}"
       register: deployment_result
-    
+
+    - name: Validate Nginx configuration
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - -p
+          - ticket-api
+          - -f
+          - docker-compose.yml
+          - -f
+          - compose.prod.yaml
+          - -f
+          - compose.aws.yaml
+          - run
+          - --rm
+          - --no-deps
+          - -T
+          - --pull
+          - never
+          - --entrypoint
+          - nginx
+          - nginx
+          - -t
+        chdir: "{{ deploy_dir }}"
+      environment:
+        TICKET_API_IMAGE: "{{ ticket_api_image }}"
+      changed_when: false
+
+    - name: Recreate Nginx to apply deployment configuration
+      community.docker.docker_compose_v2:
+        project_src: "{{ deploy_dir }}"
+        project_name: ticket-api
+        files: "{{ compose_files }}"
+        services:
+          - nginx
+        dependencies: false
+        state: present
+        build: never
+        pull: never
+        recreate: always
+      environment:
+        TICKET_API_IMAGE: "{{ ticket_api_image }}"
 
     - name: Show Docker Compose actions
       ansible.builtin.debug:
